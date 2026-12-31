@@ -93,7 +93,7 @@ export function loadApi() {
   });
   return api;
 }
-const TROUBLE = {2: '影片網址不對', 5: '這支影片在這裡播不出來', 100: '這支影片已移除或設為私人', 101: '這支影片的上傳者不讓別的 App 播放', 150: '這支影片的上傳者不讓別的 App 播放', 153: 'YouTube 認不出 MyMusic 的網址，請重新打開 MyMusic'};
+const TROUBLE = {2: '影片網址不對', 5: '這支影片在這裡播不出來', 100: '這支影片已移除或設為私人', 101: '不能在 MyMusic 裡播，可以按「⋯」到 YouTube 開啟', 150: '不能在 MyMusic 裡播，可以按「⋯」到 YouTube 開啟', 153: 'YouTube 認不出 MyMusic 的網址，請重新打開 MyMusic'};
 
 export class Tube {
   video = ''; duration = 0;

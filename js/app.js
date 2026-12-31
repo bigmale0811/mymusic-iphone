@@ -85,7 +85,7 @@ function refreshPlayer() {
   $('mini').hidden = !song; document.body.classList.toggle('has-mini', !!song);
   if (song) {
     const cover = coverOf(song);
-    for (const name of ['mini', 'player']) { $(name + '-title').textContent = song.title; $(name + '-artist').textContent = song.artist || '未知歌手'; if ($(name + '-cover').getAttribute('src') !== cover) $(name + '-cover').src = cover; }
+    for (const name of ['mini', 'player']) { $(name + '-title').textContent = song.title; $(name + '-artist').textContent = song.artist || (isVideo(song.id) ? 'YouTube' : '未知歌手'); if ($(name + '-cover').getAttribute('src') !== cover) $(name + '-cover').src = cover; }
     $('queue-position').textContent = `${player.at + 1} / ${player.ids.length}`;
     const loved = state.favorites.includes(song.id); $('player-favorite').textContent = loved ? '♥ 已收藏' : '♡ 收藏';
   } else if ($('player-sheet').open) $('player-sheet').close();
@@ -374,18 +374,19 @@ function renderSongs() {
 }
 
 // ---- 搜尋：我的歌邊打邊找；YouTube 按了搜尋才找，因為一天只有 100 次 ----
-let where = 'mine', found = {text: '', ids: [], message: '', busy: false, setup: false};
+let where = state.where, found = {text: '', ids: [], message: '', busy: false, setup: false};
 function renderSearch() {
+  where ??= mine().length ? 'mine' : 'youtube';
   heading('搜尋', iconButton('close', '關閉搜尋', () => { query = null; render(); }));
   const form = el('form', undefined, 'search-form'), input = el('input'), choices = el('div', undefined, 'choices'), results = el('div'), video = where === 'youtube';
   input.type = 'search'; input.enterKeyHint = 'search'; input.maxLength = 300; input.value = query; input.placeholder = video ? '歌名、歌手，或貼上影片網址' : '歌名或歌手'; input.setAttribute('aria-label', video ? '搜尋 YouTube' : '搜尋我的歌');
-  for (const [id, name] of [['mine', '我的歌'], ['youtube', 'YouTube']]) { const node = button(name, () => { where = id; if (id === 'youtube' && !preview) loadApi().catch(() => {}); render(); }, 'secondary' + (where === id ? ' on' : '')); node.setAttribute('aria-pressed', String(where === id)); choices.append(node); }
+  for (const [id, name] of [['mine', '我的歌'], ['youtube', 'YouTube']]) { const node = button(name, () => { where = state.where = id; save(); if (id === 'youtube' && !preview) loadApi().catch(() => {}); render(); }, 'secondary' + (where === id ? ' on' : '')); node.setAttribute('aria-pressed', String(where === id)); choices.append(node); }
   form.append(input); if (video) form.append(el('button', '搜尋', 'primary'));
   const fill = () => {
     if (video) return fillVideos(results);
     const wanted = key(query), ids = sorted().filter(song => !wanted || key(song.title + song.artist + song.album).includes(wanted)).map(song => song.id);
     results.replaceChildren(ids.length ? songList(ids, 'songs') : empty(mine().length ? '沒有符合的歌。' : '還沒有匯入歌曲。'));
-    if (query.trim()) results.append(button(`在 YouTube 搜尋「${query.trim()}」`, () => { where = 'youtube'; return searchYoutube(query); }, 'secondary wide'));
+    if (query.trim()) results.append(button(`在 YouTube 搜尋「${query.trim()}」`, () => { where = state.where = 'youtube'; save(); return searchYoutube(query); }, 'secondary wide'));
     refreshPlayer();
   };
   input.addEventListener('input', () => { query = input.value; if (!video) fill(); });
