@@ -6,6 +6,7 @@ import {readTags} from './tags.js';
 import {baseName, decodeText, looseName, parseLyrics} from './lrc.js';
 import {guess, key} from './match.js';
 import {accepted, findLyrics, SiteBusy} from './online.js';
+import {Tube, YoutubeProblem, detailsOf, isVideo, keyStore, loadApi, searchVideos, siteRule, songIdOf, testKey, thumbOf, videoOf} from './youtube.js';
 import {loadDictionary, looksSimplified, toTraditional} from './chinese.js';
 
 const $ = id => document.getElementById(id), audio = $('audio'), content = $('content');
@@ -24,13 +25,15 @@ const NO_COVER = './icons/icon-192.png';
 const read = (name, fallback) => { try { return JSON.parse(localStorage.getItem(name)) ?? fallback; } catch { return fallback; } };
 const write = (name, value) => { try { localStorage.setItem(name, JSON.stringify(value)); } catch { notice('手機空間不夠，這次的變更沒有存下來'); } };
 const state = {favorites: [], playlists: [], repeat: 'off', shuffle: false, palette: 'classic', sort: 'added', ...read('mymusic-state', {})};
+// songs 有匯入的歌，也有 YouTube 影片（id 是 yt: 開頭）。影片只有收藏或放進歌單的才會存起來。
 let songs = new Map(), tab = 'songs', openList = null, query = null, importing = null, waitingUpdate = null;
 const covers = new Map();
-const save = () => write('mymusic-state', state);
+const save = () => { write('mymusic-state', state); run(settleVideos); };
+const mine = () => [...songs.values()].filter(song => !isVideo(song.id));
 const known = ids => ids.filter(id => songs.has(id));
 const playlist = id => state.playlists.find(p => p.id === id);
 const sorted = () => {
-  const list = [...songs.values()], by = {title: s => s.title, artist: s => s.artist + '\u0001' + s.title}[state.sort];
+  const list = mine(), by = {title: s => s.title, artist: s => s.artist + '\u0001' + s.title}[state.sort];
   return by ? list.sort((a, b) => by(a).localeCompare(by(b), 'zh-Hant-TW', {numeric: true})) : list.sort((a, b) => b.added - a.added || a.title.localeCompare(b.title, 'zh-Hant-TW', {numeric: true}));
 };
 
@@ -49,14 +52,17 @@ function heading(title, ...actions) { const row = el('div', undefined, 'heading'
 function empty(text) { const box = el('div', undefined, 'empty'); box.append(el('span', '♫', 'empty-symbol'), el('span', text)); return box; }
 
 // ---- 播放測試紀錄：鎖屏問題只有真的 iPhone 看得到，靠這份紀錄找原因 ----
-function log(event) { const list = read('mymusic-log', []); list.push([new Date().toLocaleTimeString('zh-TW', {hour12: false}), event, Math.round(audio.currentTime || 0), document.hidden ? '背景' : '畫面']); write('mymusic-log', list.slice(-120)); }
+function log(event) { const list = read('mymusic-log', []); list.push([new Date().toLocaleTimeString('zh-TW', {hour12: false}), event, Math.round(player.position), document.hidden ? '背景' : '畫面']); write('mymusic-log', list.slice(-120)); }
 
 // ---- 播放 ----
-const player = new Player(audio, {
+const tube = new Tube($('tube'));
+const player = new Player(audio, tube, {
   load: async id => { const found = await audioOf(id); return found && new Blob([found.bytes], {type: found.type}); },
   changed: refreshPlayer, log,
-  failed: (id, error) => notice(error?.name === 'NotAllowedError' ? '再按一次播放，讓 iPhone 開始出聲' : error?.code ? `「${songs.get(id)?.title || '這首歌'}」播不出來，檔案格式可能不支援` : error?.message || '這首歌播不出來'),
+  failed: (id, error) => notice(error?.name === 'TubeBlocked' ? '按一下影片上的播放鍵開始' : isVideo(id) ? `「${songs.get(id)?.title || 'YouTube 影片'}」：${error?.message || '播不出來'}` : error?.name === 'NotAllowedError' ? '再按一次播放，讓 iPhone 開始出聲' : error?.code ? `「${songs.get(id)?.title || '這首歌'}」播不出來，檔案格式可能不支援` : error?.message || '這首歌播不出來'),
 });
+tube.ontime = () => { refreshTime(); if (player.wanted) savePlayback(false); };
+tube.onslow = () => notice('影片沒有開始的話，按一下影片上的播放鍵');
 player.repeat = state.repeat; player.shuffle = state.shuffle;
 if (navigator.audioSession) try { navigator.audioSession.type = 'playback'; } catch {}
 
@@ -90,7 +96,8 @@ function refreshPlayer() {
   $('repeat').classList.toggle('on', player.repeat !== 'off'); $('shuffle').classList.toggle('on', player.shuffle);
   for (const node of document.querySelectorAll('[data-song]')) node.classList.toggle('selected', node.dataset.song === song?.id);
   for (const node of document.querySelectorAll('[data-list]')) { const on = playing && player.source === 'list:' + node.dataset.list; setIcon(node, on ? 'pause' : 'play', (on ? '暫停：' : '播放：') + node.dataset.name); }
-  if (navigator.mediaSession) {
+  if (navigator.mediaSession && song && isVideo(song.id)) { shownSong = null; navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; }   // 影片的鎖屏資訊由 YouTube 自己顯示
+  else if (navigator.mediaSession) {
     navigator.mediaSession.playbackState = song ? playing ? 'playing' : 'paused' : 'none';
     const id = song ? song.id + song.title + song.artist : '';
     if (id !== shownSong) {
@@ -98,6 +105,7 @@ function refreshPlayer() {
       navigator.mediaSession.metadata = song ? new MediaMetadata({title: song.title, artist: song.artist, album: song.album || 'MyMusic', artwork: [{src: new URL(coverOf(song), location.href).href, sizes: '512x512', type: song.cover ? 'image/jpeg' : 'image/png'}]}) : null;
     }
   }
+  if (song?.bare && playing) nameVideo(song);
   if ($('player-sheet').open) renderQueue();
   if (stageOpen() && song && song.id !== stageSong) loadStage(song);
   savePlayback(true);
@@ -132,7 +140,17 @@ $('mini-toggle').onclick = $('full-toggle').onclick = $('karaoke-toggle').onclic
 $('mini-next').onclick = $('next').onclick = skipNext;
 $('previous').onclick = () => player.previous();
 $('back-15').onclick = () => player.seek(player.position - 15); $('ahead-15').onclick = () => player.seek(player.position + 15);
-$('mini-open').onclick = () => { $('player-sheet').showModal(); refreshPlayer(); refreshTime(); $('player-sheet').scrollTop = 0; };
+// 播放器和跟唱是整頁畫面，但不用 showModal：那會讓上方的 YouTube 影片按不到。改成自己把底下的畫面停用。
+const FULL = ['player-sheet', 'karaoke'];
+function settleFull() {
+  const open = FULL.filter(id => $(id).open); document.documentElement.classList.toggle('full-open', !!open.length);
+  for (const id of ['topbar', 'content', 'mini', 'tabs']) $(id).inert = !!open.length;
+  $('player-sheet').inert = open.includes('karaoke');
+}
+function openFull(id) { if (!$(id).open) $(id).show(); settleFull(); }
+for (const id of FULL) $(id).addEventListener('close', settleFull);
+addEventListener('keydown', event => { if (event.key === 'Escape' && !$('sheet').open) FULL.map($).findLast(node => node.open)?.close(); });
+$('mini-open').onclick = () => { openFull('player-sheet'); refreshPlayer(); refreshTime(); $('player-sheet').scrollTop = 0; };
 $('player-close').onclick = () => $('player-sheet').close();
 $('repeat').onclick = () => { state.repeat = {off: 'all', all: 'one', one: 'off'}[state.repeat]; save(); player.setRepeat(state.repeat); };
 $('shuffle').onclick = () => { state.shuffle = !state.shuffle; save(); player.setShuffle(state.shuffle); };
@@ -141,6 +159,7 @@ $('player-list').onclick = () => chooseList(player.current);
 
 // ---- 封面 ----
 function coverOf(song) {
+  if (isVideo(song.id)) return thumbOf(song);
   if (!song.cover) return NO_COVER;
   if (!covers.has(song.id)) covers.set(song.id, URL.createObjectURL(new Blob([song.cover], {type: 'image/jpeg'})));
   return covers.get(song.id);
@@ -190,7 +209,7 @@ async function importFiles(files, listId) {
     const wordsFor = name => texts.find(t => baseName(t.name) === baseName(name)) || texts.find(t => looseName(t.name) === looseName(name));
     for (const file of music) {
       try {
-        const old = [...songs.values()].find(song => song.fileName === file.name && song.size === file.size);
+        const old = mine().find(song => song.fileName === file.name && song.size === file.size);
         if (old) { same.push(old.id); continue; }
         const bytes = await file.arrayBuffer(), type = TYPES[extension(file.name)] || file.type;
         const duration = await measure(new Blob([bytes], {type})), tags = readTags(bytes);
@@ -207,7 +226,7 @@ async function importFiles(files, listId) {
     }
     // 歌詞檔也可以之後再補：配到已經在手機裡的歌。
     for (const {name, text} of texts) {
-      const matches = [...songs.values()].filter(song => !added.includes(song.id) && looseName(song.fileName) === looseName(name));
+      const matches = mine().filter(song => !added.includes(song.id) && looseName(song.fileName) === looseName(name));
       for (const song of matches) await saveLyrics(song.id, {source: '匯入的歌詞檔', text, picked: true, offset: 0});
       if (matches.length) attached.add(name);
       if (!attached.has(name)) skipped.push([name, '找不到檔名相同的歌。可以從那首歌的「⋯」匯入']);
@@ -228,6 +247,7 @@ const settled = saved => saved && (saved.text || saved.missing && saved.matcher 
 async function lookUp(song) {
   const saved = await lyricsOf(song.id);
   if (settled(saved)) return saved;
+  if (song.bare) throw Error('還不知道這支影片的歌名');
   if (preview) throw Error('試看頁不能上網找歌詞，正式版可以');
   const best = accepted(await findLyrics(song, song.duration));
   const value = best ? {source: best.source, track: best.track, artist: best.artist, text: best.text, offset: 0, matcher: MATCHER} : {missing: true, matcher: MATCHER, checked: Date.now()};
@@ -240,7 +260,7 @@ let preparing = false;
 /** 匯入後在背景先找好歌詞，之後沒有網路也能跟唱。一首隔 1.2 秒，網站太忙就下次再找。 */
 async function prepareLyrics() {
   if (preparing || preview) return; preparing = true;
-  try { for (const song of [...songs.values()]) { if (navigator.onLine === false) break; if (!songs.has(song.id) || settled(await lyricsOf(song.id))) continue; await lookUp(song); await new Promise(resolve => setTimeout(resolve, 1200)); } }
+  try { for (const song of [...songs.values()]) { if (navigator.onLine === false) break; if (!songs.has(song.id) || isVideo(song.id) && (song.bare || !stored.has(song.id)) || settled(await lyricsOf(song.id))) continue; await lookUp(song); await new Promise(resolve => setTimeout(resolve, 1200)); } }
   catch { /* 下次打開再找 */ } finally { preparing = false; }
 }
 
@@ -266,7 +286,7 @@ async function loadStage(song) {
     stage.message(preview ? error.message + '。這裡可以按「換歌詞」選自己的 .lrc 檔。' : (error instanceof SiteBusy ? error.message : '歌詞讀取失敗') + '。過一會兒可按「換歌詞」再找，或選自己的 .lrc 檔。');
   }
 }
-function openKaraoke() { const song = songs.get(player.current); if (!song) return notice('先播放一首歌，再開啟跟唱'); $('karaoke').showModal(); stageSong = null; refreshPlayer(); stage.open(); }
+function openKaraoke() { const song = songs.get(player.current); if (!song) return notice('先播放一首歌，再開啟跟唱'); openFull('karaoke'); stageSong = null; refreshPlayer(); stage.open(); }
 $('open-karaoke').onclick = openKaraoke;
 $('karaoke-close').onclick = () => $('karaoke').close();
 $('karaoke').addEventListener('close', () => { stage.close(); stageLoad++; stageSong = null; });
@@ -335,30 +355,131 @@ function installCard() {
   card.append(steps, el('p', 'Safari 和主畫面的 MyMusic 各存各的，現在匯入的歌到主畫面會看不到。', 'muted')); return card;
 }
 function songRow(id, action, context = {}) {
-  const song = songs.get(id), row = el('article', undefined, 'song'), main = button('', action, 'song-main'), image = el('img'), copy = el('span', undefined, 'song-copy');
+  const song = songs.get(id), row = el('article', undefined, 'song' + (isVideo(id) ? ' video' : '')), main = button('', action, 'song-main'), image = el('img'), copy = el('span', undefined, 'song-copy');
   row.dataset.song = id; image.loading = 'lazy'; image.alt = ''; image.src = coverOf(song);
   main.setAttribute('aria-label', '播放：' + song.title);
-  copy.append(el('span', song.title, 'song-title'), el('span', [song.artist || '未知歌手', song.duration && clock(song.duration)].filter(Boolean).join(' · '), 'song-artist'));
+  copy.append(el('span', song.title, 'song-title'), el('span', [song.artist || (isVideo(id) ? '' : '未知歌手'), song.duration && clock(song.duration)].filter(Boolean).join(' · '), 'song-artist'));
+  if (isVideo(id)) copy.lastChild.prepend(el('b', 'YouTube', 'badge'));
   main.append(image, copy); row.append(main, iconButton('more', '歌曲選項：' + song.title, () => songMenu(id, context))); return row;
 }
 function songList(ids, source, context) { const box = el('div'); ids.forEach((id, i) => box.append(songRow(id, () => playSongs(ids, i, source), {...context, index: i}))); return box; }
 function renderSongs() {
-  const add = button('＋ 匯入', () => pickFiles(importFiles), 'primary small'); heading(`歌曲 · ${songs.size} 首`, add);
-  if (!songs.size) { content.append(empty('按「＋ 匯入」，從 iPhone 的「檔案」選音樂檔，可以一次選很多個。歌詞檔（.lrc）檔名跟歌一樣，就會自動配好。')); return; }
-  const list = el('div');
+  const add = button('＋ 匯入', () => pickFiles(importFiles), 'primary small'); if (query !== null) return renderSearch();
+  const count = mine().length; heading(`歌曲 · ${count} 首`, add);
+  if (!count) { content.append(empty('按「＋ 匯入」，從 iPhone 的「檔案」選音樂檔，可以一次選很多個。歌詞檔（.lrc）檔名跟歌一樣，就會自動配好。')); return; }
+  const row = el('div', undefined, 'two-buttons'), ids = sorted().map(song => song.id);
+  row.append(button('▶ 全部播放', () => playSongs(ids, state.shuffle ? Math.floor(Math.random() * ids.length) : 0, 'songs')),
+    button({added: '排序：最近加入', title: '排序：歌名', artist: '排序：歌手'}[state.sort], () => { state.sort = {added: 'title', title: 'artist', artist: 'added'}[state.sort]; save(); render(); }));
+  content.append(row, songList(ids, 'songs'));
+}
+
+// ---- 搜尋：我的歌邊打邊找；YouTube 按了搜尋才找，因為一天只有 100 次 ----
+let where = 'mine', found = {text: '', ids: [], message: '', busy: false, setup: false};
+function renderSearch() {
+  heading('搜尋', iconButton('close', '關閉搜尋', () => { query = null; render(); }));
+  const form = el('form', undefined, 'search-form'), input = el('input'), choices = el('div', undefined, 'choices'), results = el('div'), video = where === 'youtube';
+  input.type = 'search'; input.enterKeyHint = 'search'; input.maxLength = 300; input.value = query; input.placeholder = video ? '歌名、歌手，或貼上影片網址' : '歌名或歌手'; input.setAttribute('aria-label', video ? '搜尋 YouTube' : '搜尋我的歌');
+  for (const [id, name] of [['mine', '我的歌'], ['youtube', 'YouTube']]) { const node = button(name, () => { where = id; if (id === 'youtube' && !preview) loadApi().catch(() => {}); render(); }, 'secondary' + (where === id ? ' on' : '')); node.setAttribute('aria-pressed', String(where === id)); choices.append(node); }
+  form.append(input); if (video) form.append(el('button', '搜尋', 'primary'));
   const fill = () => {
-    const wanted = key(query || ''), ids = sorted().filter(song => !wanted || key(song.title + song.artist + song.album).includes(wanted)).map(song => song.id);
-    list.replaceChildren(ids.length ? songList(ids, 'songs') : empty('沒有符合的歌。')); refreshPlayer();
+    if (video) return fillVideos(results);
+    const wanted = key(query), ids = sorted().filter(song => !wanted || key(song.title + song.artist + song.album).includes(wanted)).map(song => song.id);
+    results.replaceChildren(ids.length ? songList(ids, 'songs') : empty(mine().length ? '沒有符合的歌。' : '還沒有匯入歌曲。'));
+    if (query.trim()) results.append(button(`在 YouTube 搜尋「${query.trim()}」`, () => { where = 'youtube'; return searchYoutube(query); }, 'secondary wide'));
+    refreshPlayer();
   };
-  if (query !== null) {
-    const row = el('div', undefined, 'search-form'), input = el('input'); input.type = 'search'; input.placeholder = '歌名或歌手'; input.value = query; input.setAttribute('aria-label', '搜尋我的歌');
-    input.addEventListener('input', () => { query = input.value; fill(); }); row.append(input, iconButton('close', '關閉搜尋', () => { query = null; render(); })); content.append(row); setTimeout(() => input.focus());
-    loadDictionary().then(() => query && fill()).catch(() => {});
-  } else {
-    const row = el('div', undefined, 'two-buttons'); row.append(button('▶ 全部播放', () => { const ids = sorted().map(song => song.id); return playSongs(ids, state.shuffle ? Math.floor(Math.random() * ids.length) : 0, 'songs'); }),
-      button({added: '排序：最近加入', title: '排序：歌名', artist: '排序：歌手'}[state.sort], () => { state.sort = {added: 'title', title: 'artist', artist: 'added'}[state.sort]; save(); render(); })); content.append(row);
+  input.addEventListener('input', () => { query = input.value; if (!video) fill(); });
+  form.addEventListener('submit', event => { event.preventDefault(); input.blur(); if (video) run(() => searchYoutube(input.value)); });
+  content.append(choices, form, results); fill();
+  if (!video || !found.text && !found.setup) setTimeout(() => { if (input.isConnected && !$('sheet').open) input.focus(); });
+  if (!video) loadDictionary().then(() => query && input.isConnected && fill()).catch(() => {});
+}
+function fillVideos(box) {
+  box.replaceChildren();
+  if (preview) return box.append(empty('試看頁不能用 YouTube，正式版可以。'));
+  if (found.message) box.append(el('p', found.message, 'muted'));
+  if (found.setup || !keyStore.get() && !found.ids.length) {
+    const card = el('section', undefined, 'panel'); card.append(el('strong', '搜尋要用你自己的 YouTube 金鑰'), el('p', '免費，設定一次就好。沒有金鑰也可以貼影片網址直接播。', 'muted'), button('設定 YouTube 搜尋', youtubeSettings, 'primary wide')); box.append(card);
   }
-  content.append(list); fill();
+  if (found.ids.length) box.append(songList(known(found.ids), 'youtube'));
+  else if (!found.busy && !found.message && keyStore.get()) box.append(empty('輸入歌名或歌手，再按「搜尋」。'));
+  refreshPlayer();
+}
+async function searchYoutube(text) {
+  text = text.trim(); if (!text) return; query = text;
+  if (preview) return render();
+  const link = videoOf(text); if (link) return playLink(link);
+  loadApi().catch(() => {});
+  const mark = found = {text, ids: [], message: '正在搜尋 YouTube…', busy: true}; render();
+  try { const list = await searchVideos(text); mark.ids = addVideos(list); mark.message = list.length ? `YouTube · ${list.length} 首` : '找不到，換個關鍵字試試。'; }
+  catch (error) { mark.message = error.message + '。'; mark.setup = error instanceof YoutubeProblem && error.kind === 'key'; }
+  mark.busy = false; if (found === mark && tab === 'songs' && query !== null && where === 'youtube') render();
+}
+/** 貼網址：先播，再補歌名，播放才會算是使用者按的。 */
+function playLink(video) {
+  const id = songIdOf(video), known = songs.get(id);
+  if (!known) songs.set(id, bareVideo(video));
+  found = {text: video, ids: [id], message: '用網址打開的影片', busy: false}; render(); playSongs([id], 0, 'youtube');
+  if (!known && keyStore.get()) detailsOf([video]).then(map => { const song = map.get(video); if (song && songs.get(id)?.bare) named(songs.get(id), song); }).catch(() => {});
+}
+
+// ---- YouTube 影片的資料 ----
+const stored = new Set(), RENEW = 25 * 86400000, LIMIT = 30 * 86400000;
+const bareVideo = video => ({id: songIdOf(video), video, title: 'YouTube 影片', artist: '', channel: '', album: '', size: 0, duration: 0, added: Date.now(), fetched: Date.now(), bare: true});
+const wantedVideos = () => new Set([...state.favorites, ...state.playlists.flatMap(list => list.songs)].filter(isVideo));
+/** 搜尋結果放進 songs；沒收藏、沒在播放清單裡的舊結果拿掉。 */
+function addVideos(list) {
+  const wanted = wantedVideos(), ids = list.map(song => song.id);
+  for (const id of [...songs.keys()]) if (isVideo(id) && !wanted.has(id) && !player.ids.includes(id) && !ids.includes(id)) songs.delete(id);
+  for (const song of list) { const old = songs.get(song.id); songs.set(song.id, old && !old.bare ? old : {...song, added: old?.added || Date.now()}); }
+  return ids;
+}
+/** 收藏或進歌單的影片存起來，拿掉的就刪掉。 */
+async function settleVideos() {
+  const wanted = wantedVideos();
+  for (const id of wanted) if (!stored.has(id) && songs.has(id)) { stored.add(id); await saveSong(songs.get(id)); }
+  for (const id of [...stored]) if (!wanted.has(id)) { stored.delete(id); await removeSong(id); }
+}
+async function named(song, {title, artist, channel = artist, duration = 0}) {
+  Object.assign(song, {title, artist, channel, duration: duration || song.duration, fetched: Date.now(), bare: false});
+  if (stored.has(song.id)) await saveSong(song);
+  if (stageSong === song.id) stageSong = null;
+  render();
+}
+function nameVideo(song) { const info = tube.info(); if (info) { song.bare = false; run(() => named(song, {...info, duration: tube.duration})); } }
+/** YouTube 規定查到的資料最多留 30 天：快到期就重新查，查不到就只留影片編號，下次播放再補。 */
+async function renewVideos() {
+  const old = [...stored].map(id => songs.get(id)).filter(song => song && !song.edited && !song.bare && Date.now() - song.fetched > RENEW);
+  if (!old.length) return;
+  let fresh = null; if (keyStore.get() && navigator.onLine !== false) fresh = await detailsOf(old.map(song => song.video)).catch(() => null);
+  for (const song of old) {
+    const now = fresh?.get(song.video);
+    if (now) Object.assign(song, {title: now.title, artist: now.artist, channel: now.channel, duration: now.duration, fetched: now.fetched});
+    else if (fresh || Date.now() - song.fetched > LIMIT) Object.assign(song, bareVideo(song.video), {added: song.added, title: fresh ? '找不到的 YouTube 影片' : 'YouTube 影片'});
+    else continue;
+    await saveSong(song);
+  }
+  render();
+}
+function link(text, address) { const node = el('a', text); node.href = address; node.target = '_blank'; node.rel = 'noopener'; return node; }
+function youtubeSettings() {
+  const box = sheet('YouTube 搜尋'), saved = keyStore.get(), form = el('form'), label = el('label', saved ? `金鑰（已設定，結尾是 ${saved.slice(-4)}）` : '金鑰', 'field'), input = el('input'), status = el('p', '', 'muted'), submit = el('button', '儲存並測試', 'primary wide');
+  Object.assign(input, {type: 'text', required: true, maxLength: 200, autocomplete: 'off', autocapitalize: 'off', spellcheck: false, placeholder: saved ? '貼上新的金鑰可以更換' : '貼上金鑰'}); input.setAttribute('autocorrect', 'off'); status.setAttribute('role', 'status');
+  label.append(input); form.append(label, submit, status); box.append(form);
+  form.addEventListener('submit', event => { event.preventDefault(); run(async () => {
+    const value = input.value.trim(); if (!value || submit.disabled) return; input.blur(); submit.disabled = true; status.textContent = '正在測試…';
+    try { await testKey(value); keyStore.set(value); found = {text: '', ids: [], message: ''}; $('sheet').close(); notice('金鑰可以用了，現在能搜尋 YouTube'); if (tab === 'songs' && query?.trim()) await searchYoutube(query); else render(); }
+    catch (error) { status.textContent = error.message + '。' + (error.kind === 'key' ? '剛改好設定的話，等五分鐘再試。' : ''); } finally { submit.disabled = false; }
+  }); });
+  if (saved) box.append(button('移除金鑰', () => { keyStore.clear(); $('sheet').close(); render(); notice('已移除金鑰'); }, 'menu-option danger'));
+  const steps = el('ol', undefined, 'steps'), step = (...parts) => { const row = el('li'); row.append(...parts); steps.append(row); }, rule = el('code', siteRule());
+  step('登入 ', link('Google Cloud 控制台', 'https://console.cloud.google.com/'), '，建立一個專案，名稱隨意。');
+  step('在 ', link('API 程式庫', 'https://console.cloud.google.com/apis/library'), ' 搜尋 YouTube Data API v3，按「啟用」。');
+  step('到 ', link('憑證', 'https://console.cloud.google.com/apis/credentials'), '，按「建立憑證」→「API 金鑰」。');
+  step('「應用程式限制」選「網站」，新增：', rule); step('「API 限制」選「限制金鑰」，只勾 YouTube Data API v3。'); step('建立後複製金鑰，貼到上面。');
+  box.append(el('h2', '怎麼申請'), steps, button('複製網站限制', async () => { await navigator.clipboard.writeText(siteRule()); notice('已複製'); }, 'secondary wide'));
+  const links = el('p', undefined, 'links'); links.append(link('YouTube 服務條款', 'https://www.youtube.com/t/terms'), el('br'), link('Google 隱私權政策', 'https://policies.google.com/privacy'));
+  box.append(el('p', '每天可以搜尋 100 次，免費。金鑰只存在這支手機，搜尋時傳給 Google。使用 YouTube 搜尋和影片，要遵守 YouTube 服務條款，搜尋和播放的資料由 Google 依它的隱私權政策處理。', 'muted'), links);
 }
 function renderFavorites() {
   const ids = known(state.favorites); heading(`我的最愛 · ${ids.length} 首`);
@@ -405,11 +526,12 @@ function songMenu(id, {list, index}) {
   menu(song.title, [[state.favorites.includes(id) ? '從最愛移除' : '加入最愛', () => toggleFavorite(id)], ['加入歌單', () => chooseList(id)],
     ['🎤 KTV 跟唱', async () => { if (player.current !== id) await playSongs([id], 0, ''); openKaraoke(); }],
     ['選這首歌的 .lrc 歌詞檔', () => useOwnLyrics(song)],
-    ['修改歌名和歌手', () => askText('修改歌名和歌手', [['歌名', song.title], ['歌手', song.artist, false]], async (title, artist) => { Object.assign(song, {title, artist}); await saveSong(song); const saved = await lyricsOf(id); if (saved && !saved.picked) await saveLyrics(id, {missing: true, checked: 0, matcher: 0}); render(); prepareLyrics(); })],
-    ['查看檔案資訊', () => { const box = sheet(song.title); for (const line of [song.artist, song.album, song.duration && clock(song.duration), megabytes(song.size), song.fileName]) if (line) box.append(el('p', line, 'info')); }],
+    ['修改歌名和歌手', () => askText('修改歌名和歌手', [['歌名', song.title], ['歌手', song.artist, false]], async (title, artist) => { Object.assign(song, {title, artist}); if (isVideo(id)) { Object.assign(song, {edited: true, bare: false}); delete song.channel; } if (!isVideo(id) || stored.has(id)) await saveSong(song); const saved = await lyricsOf(id); if (saved && !saved.picked) await saveLyrics(id, {missing: true, checked: 0, matcher: 0}); render(); prepareLyrics(); })],
+    isVideo(id) && ['在 YouTube 開啟', () => { open('https://www.youtube.com/watch?v=' + song.video, '_blank', 'noopener'); }],
+    !isVideo(id) && ['查看檔案資訊', () => { const box = sheet(song.title); for (const line of [song.artist, song.album, song.duration && clock(song.duration), megabytes(song.size), song.fileName]) if (line) box.append(el('p', line, 'info')); }],
     holder && index > 0 && ['上移一首', () => move(-1)], holder && index < known(holder.songs).length - 1 && ['下移一首', () => move(1)],
     holder && ['從歌單移除', () => { holder.songs = holder.songs.filter(x => x !== id); save(); syncQueue(); render(); }, true],
-    ['從手機刪除', () => confirmAction(`刪除「${song.title}」？`, '會從 MyMusic 刪掉這首歌和它的歌詞，原本的檔案不受影響。', '刪除', () => forget(id)), true]]);
+    !isVideo(id) && ['從手機刪除', () => confirmAction(`刪除「${song.title}」？`, '會從 MyMusic 刪掉這首歌和它的歌詞，原本的檔案不受影響。', '刪除', () => forget(id)), true]]);
 }
 async function forget(id) {
   await removeSong(id); songs.delete(id); if (covers.has(id)) { URL.revokeObjectURL(covers.get(id)); covers.delete(id); }
@@ -418,11 +540,12 @@ async function forget(id) {
 function renderProfile() {
   heading('個人'); content.append(el('h2', '配色'));
   const grid = el('div', undefined, 'palettes'); for (const [id, name, back, accent] of PALETTES) { const node = button(name, () => { state.palette = id; save(); applyPalette(); render(); }, 'palette' + (state.palette === id ? ' on' : '')); node.setAttribute('aria-pressed', String(state.palette === id)); const dot = el('i'); dot.style.cssText = `background:${back};box-shadow:inset 0 0 0 7px ${accent}`; node.prepend(dot); grid.append(node); } content.append(grid);
+  if (!preview) content.append(el('h2', 'YouTube'), action(keyStore.get() ? 'YouTube 搜尋：已設定' : '設定 YouTube 搜尋', youtubeSettings));
   content.append(el('h2', '儲存空間')); const room = el('p', '計算中…', 'muted'); content.append(room);
-  const total = [...songs.values()].reduce((sum, song) => sum + song.size, 0);
-  Promise.all([navigator.storage?.estimate?.(), navigator.storage?.persisted?.()]).then(([estimate, kept]) => { room.textContent = `${songs.size} 首歌，約 ${songs.size ? megabytes(total) : '0 MB'}。` + (estimate?.quota ? `還可以放約 ${megabytes(estimate.quota - estimate.usage)}。` : '') + (kept ? 'iPhone 已同意長期保留。' : '手機空間不足時，iPhone 可能會清掉歌曲，請保留原始檔。'); }).catch(() => { room.textContent = `${songs.size} 首歌，約 ${megabytes(total)}。`; });
+  const files = mine(), total = files.reduce((sum, song) => sum + song.size, 0);
+  Promise.all([navigator.storage?.estimate?.(), navigator.storage?.persisted?.()]).then(([estimate, kept]) => { room.textContent = `${files.length} 首歌，約 ${files.length ? megabytes(total) : '0 MB'}。` + (estimate?.quota ? `還可以放約 ${megabytes(estimate.quota - estimate.usage)}。` : '') + (kept ? 'iPhone 已同意長期保留。' : '手機空間不足時，iPhone 可能會清掉歌曲，請保留原始檔。'); }).catch(() => { room.textContent = `${files.length} 首歌，約 ${megabytes(total)}。`; });
   content.append(el('h2', '關於')); if (!preview) content.append(action(waitingUpdate ? '有新版本，按這裡更新' : '檢查新版', checkUpdate, waitingUpdate)); content.append(action('播放測試紀錄', showLog));
-  content.append(el('p', '歌曲、歌單和歌詞只存在這支手機。找歌詞時會把歌名和歌手傳給歌詞網站 LRCLIB。', 'muted'), el('p', 'MyMusic iPhone 版 ' + VERSION, 'version'));
+  content.append(el('p', '歌曲、歌單和歌詞只存在這支手機。找歌詞時會把歌名和歌手傳給歌詞網站 LRCLIB，搜尋 YouTube 時會把關鍵字傳給 Google。', 'muted'), el('p', 'MyMusic iPhone 版 ' + VERSION, 'version'));
 }
 function action(label, run, mark) { const node = button(label, run, 'profile-action'); if (mark) node.prepend(el('i', undefined, 'dot-inline')); node.append(el('span', '›')); return node; }
 function showLog() {
@@ -459,6 +582,7 @@ applyPalette();
 run(async () => {
   render();
   try { songs = new Map((await allSongs()).map(song => [song.id, song])); } catch { throw Error('這個瀏覽器不讓網頁存歌，請關掉無痕模式再開'); }
+  for (const id of songs.keys()) if (isVideo(id)) stored.add(id);
   render();
   if (preview && !songs.size && !read('mymusic-demo', false)) {
     const names = ['MyMusic 示範 - 示範歌一.mp3', 'MyMusic 示範 - 示範歌一.lrc', 'MyMusic 示範 - 示範歌二.mp3', 'MyMusic 示範 - 示範歌二.lrc'];
@@ -466,6 +590,6 @@ run(async () => {
   }
   const last = read('mymusic-playing', null), ids = last && known(last.ids || []);
   if (ids?.length) await player.restore(ids.length === last.ids.length ? last : {...last, ids, order: null, at: Math.max(0, ids.indexOf(last.ids[last.order?.[last.at] ?? last.at])), position: 0});
-  restored = true; prepareLyrics();
+  restored = true; await settleVideos(); renewVideos().catch(() => {}); prepareLyrics();
 });
 if (!preview) startWorker().catch(() => {});

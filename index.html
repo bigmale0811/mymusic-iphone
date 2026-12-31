@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://lrclib.net; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.youtube.com; frame-src https://www.youtube.com; img-src 'self' blob: data: https://i.ytimg.com; media-src 'self' blob:; connect-src 'self' https://lrclib.net https://www.googleapis.com; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="robots" content="noindex,nofollow">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="format-detection" content="telephone=no">
 <meta name="theme-color" content="#0f0f0f">
 <meta name="mobile-web-app-capable" content="yes">
@@ -19,7 +19,8 @@
 <title>MyMusic</title>
 </head>
 <body>
-<header class="topbar"><span class="brand"><span class="brand-mark" aria-hidden="true">▶</span> MyMusic</span><button id="top-search" class="icon" aria-label="搜尋我的歌"></button></header>
+<header id="topbar" class="topbar"><span class="brand"><span class="brand-mark" aria-hidden="true">▶</span> MyMusic</span><button id="top-search" class="icon" aria-label="搜尋"></button></header>
+<section id="tube" hidden aria-label="YouTube 影片"></section>
 <main id="content" tabindex="-1"></main>
 <p id="notice" role="status" aria-live="polite"></p>
 <section id="mini" hidden aria-label="目前播放">

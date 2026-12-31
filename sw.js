@@ -1,7 +1,7 @@
 // 把 App 本身存在手機，沒有網路也能打開。歌曲不經過這裡，都在 IndexedDB。
-const VERSION = '0.2.0', CACHE = 'mymusic-app-' + VERSION;
+const VERSION = '0.3.0', CACHE = 'mymusic-app-' + VERSION;
 const FILES = ['./', './styles.css', './manifest.webmanifest', './data/s2tw.txt', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
-  ...['app', 'chinese', 'karaoke', 'library', 'lrc', 'match', 'online', 'player', 'tags', 'version'].map(name => `./js/${name}.js`)];
+  ...['app', 'chinese', 'karaoke', 'library', 'lrc', 'match', 'online', 'player', 'tags', 'version', 'youtube'].map(name => `./js/${name}.js`)];
 
 self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES.map(file => new Request(file, {cache: 'reload'}))))));
 self.addEventListener('activate', event => event.waitUntil(caches.keys()

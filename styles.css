@@ -56,5 +56,12 @@ input[type=range]{display:block;width:100%;height:32px;margin:6px auto 0;accent-
 #lyrics-note{position:absolute;top:0;left:0;right:0;z-index:2;text-align:center;color:#c8c8c8;font-size:14px;margin:0;pointer-events:none}#lyrics-message{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#c8c8c8;padding:0 24px;margin:0}
 .guide,#lyrics-pick{display:none;position:absolute;pointer-events:none}#lyrics.browsing~.guide{display:block;left:8px;right:8px;top:calc(42% + 28px);height:1px;background:#fff6}#lyrics.browsing~#lyrics-pick{display:block;right:8px;top:calc(42% - 46px);color:var(--sing);font-size:14px;font-weight:700}
 .row{display:flex;gap:8px;align-items:center;margin-top:8px}.row>*{flex:1;text-align:center;padding-left:4px;padding-right:4px;font-size:14px}
+/* YouTube 影片固定在最上面，其他畫面都排在它下面，不能蓋住它。 */
+body{--tube:0px}body.tube{--tube:calc(max(200px,min(56.25vw,38dvh)) + env(safe-area-inset-top));padding-top:var(--tube)}
+#tube{position:fixed;top:0;left:0;right:0;z-index:25;height:var(--tube);padding-top:env(safe-area-inset-top);background:#000}#tube iframe,#tube>div{display:block;border:0;height:100%;width:100%;max-width:calc((var(--tube) - env(safe-area-inset-top))*16/9);margin:0 auto}
+.tube .topbar{position:static;padding-top:4px}.tube .full{top:var(--tube);height:auto;padding-top:8px}.tube .large-cover{display:none}.tube #sheet{max-height:calc(100dvh - var(--tube) - 8px)}.tube #sheet::backdrop{background:none}.tube #sheet{border-top:1px solid var(--accent)}
+.full{position:fixed;inset:0;z-index:20}.full-open{overflow:hidden}
+.video{contain-intrinsic-size:auto 84px}.video img{width:125px;height:70px}.badge{font-weight:600;color:var(--ink);border:1px solid var(--line);border-radius:5px;padding:0 5px;margin-right:6px;font-size:10px}
+.choices{display:flex;gap:8px;margin:10px 0}.choices button{flex:1;min-height:40px;padding:6px 10px}.steps{padding-left:22px;line-height:1.75;font-size:14px;margin:8px 0}.steps a,.links a{color:var(--accent)}.links{font-size:13px;line-height:2}.steps code{-webkit-user-select:text;user-select:text;overflow-wrap:anywhere}
 @media(min-width:760px){.palettes{grid-template-columns:repeat(4,1fr)}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}

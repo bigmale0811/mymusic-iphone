@@ -26,8 +26,8 @@ function candidates(items, song, duration) {
   });
 }
 
-/** 歌曲標籤有歌手就直接用；沒有就從檔名猜。 */
-export const songOf = ({title, artist}) => artist ? makeSong(guess(title, '').title, artist, title + '\n' + artist, true) : guess(title, '');
+/** 歌曲標籤有歌手就直接用；YouTube 影片從影片名稱和頻道猜；都沒有就從檔名猜。 */
+export const songOf = ({title, artist, channel}) => channel !== undefined ? guess(title, channel) : artist ? makeSong(guess(title, '').title, artist, title + '\n' + artist, true) : guess(title, '');
 
 /** 自動找歌詞：所有候選由好到壞。全部問過才會說沒有；網站沒回應時丟 SiteBusy。 */
 export async function findLyrics(info, duration, {text = '', fetcher = fetch, pauses = [1000, 2000]} = {}) {
