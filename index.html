@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://lrclib.net; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#0f0f0f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MyMusic">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/icon-180.png">
+<link rel="icon" href="./icons/icon-192.png" type="image/png">
+<link rel="stylesheet" href="./styles.css">
+<title>MyMusic</title>
+</head>
+<body>
+<header class="topbar"><span class="brand"><span class="brand-mark" aria-hidden="true">▶</span> MyMusic</span><button id="top-search" class="icon" aria-label="搜尋我的歌"></button></header>
+<main id="content" tabindex="-1"></main>
+<p id="notice" role="status" aria-live="polite"></p>
+<section id="mini" hidden aria-label="目前播放">
+  <button id="mini-open" class="mini-info" aria-label="展開播放器"><img id="mini-cover" alt=""><span><strong id="mini-title"></strong><small id="mini-artist"></small></span></button>
+  <button id="mini-toggle" class="icon" aria-label="播放"></button><button id="mini-next" class="icon" aria-label="下一首"></button>
+</section>
+<nav id="tabs" aria-label="底部頁籤"></nav>
+
+<dialog id="sheet"><div id="sheet-content"></div><button id="sheet-close" class="secondary wide">關閉</button></dialog>
+
+<dialog id="player-sheet" class="full">
+  <div class="heading"><h2>正在播放</h2><button id="player-close" class="icon" aria-label="收合播放器"></button></div>
+  <img id="player-cover" class="large-cover" alt="歌曲封面">
+  <h2 id="player-title"></h2><p id="player-artist" class="muted"></p>
+  <input id="seek" type="range" min="0" max="1000" value="0" aria-label="播放進度"><p id="time-display" class="muted time">0:00 / 0:00</p>
+  <div class="transport"><button id="previous" class="icon" aria-label="上一首"></button><button id="back-15" class="secondary">−15 秒</button><button id="full-toggle" class="primary round" aria-label="播放"></button><button id="ahead-15" class="secondary">+15 秒</button><button id="next" class="icon" aria-label="下一首"></button></div>
+  <button id="open-karaoke" class="primary wide">🎤 KTV 跟唱模式</button>
+  <div class="two-buttons"><button id="repeat" class="secondary"></button><button id="shuffle" class="secondary"></button></div>
+  <div class="two-buttons"><button id="player-favorite" class="secondary"></button><button id="player-list" class="secondary">＋ 加入歌單</button></div>
+  <p id="queue-position" class="muted"></p><div id="queue-list"></div>
+</dialog>
+
+<dialog id="karaoke" class="full stage">
+  <div class="stage-head"><button id="karaoke-close" class="secondary">‹ 返回</button><div><strong id="karaoke-title"></strong><small id="karaoke-source"></small></div></div>
+  <div id="lyrics-box"><p id="lyrics-note" aria-live="off"></p><div id="lyrics" tabindex="0" aria-label="歌詞"><div id="lyrics-lines"></div></div><p id="lyrics-message" role="status"></p><i class="guide" aria-hidden="true"></i><span id="lyrics-pick" aria-hidden="true"></span></div>
+  <div class="row"><button id="earlier" class="secondary">歌詞提早</button><span id="offset" class="muted"></span><button id="later" class="secondary">歌詞延後</button></div>
+  <div class="row"><button id="karaoke-back" class="secondary">−10 秒</button><button id="karaoke-toggle" class="primary">播放</button><button id="karaoke-ahead" class="secondary">+10 秒</button><button id="change-lyrics" class="secondary">換歌詞</button></div>
+</dialog>
+
+<input id="files" type="file" multiple hidden aria-label="選擇音樂和歌詞檔">
+<audio id="audio" preload="auto" playsinline></audio>
+<noscript>請開啟 JavaScript 才能使用 MyMusic。</noscript>
+<script type="module" src="./js/app.js"></script>
+</body>
+</html>
